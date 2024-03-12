@@ -20,11 +20,17 @@ I demonstrate how to upload and extract information from a Google Books bookshel
 * [Examine Bookshelf Data](#examine-bookshelf-data)
   * [Extract Labels](#extract-labels)
   * [Extract Contributors](#extract-contributors)
+* [Logical Database Model of DB_BOOKS Schema](#logical-database-model-of-db_books-schema)
 * [References](#references)
   * [Oracle Manuals](#oracle-manuals)
   * [Oracle Support](#oracle-support)
+  * [Linux Commands](#linux-commands)]
   * [Wikipedia](#wikipedia)
   * [Other Web Pages](#other-web-pages)
+* [Create Materialised Views](#create-materialised-views)
+  * [Create BOOKS Materialised View](#create-books-materialised-view)
+  * [Create BOOK_LABELS Materialised View](#create-book_labels-materialised-view)
+  * [Create BOOK_CONTRIBUTORS Materialised View](#create-book_contributors-materialised-view)
 
 ## About Google Books
 
@@ -87,7 +93,9 @@ I exported my Database bookshelf from [Google Books](https://books.google.com) (
 </library>
 ```
 
-Note that there is no schema published for this downloaded file.
+__Note__ that there is no schema published for this downloaded file.
+
+__Note__ I append the ISO date to the file name to keep versions of the exported Database bookshelf separate.
 
 ## Analysis of XML Document
 
@@ -98,7 +106,7 @@ I examine the XML document to determine its overall size and structure. I devise
 The size of this file is determined as follows:
 
 ```bash
-[oracle@xe xml]$ wc -c Database_20240309.xml
+[oracle@xe xml]$ wc --bytes Database_20240309.xml
 11895 Database_20240309.xml
 ```
 
@@ -154,6 +162,22 @@ There are 29 books currently in this bookshelf. I used this frequency and the fr
 * Other tags which have a frequency gather than 30. This is identified as:
   * `label`
 
+#### Book Identifier
+
+I used the following commands to confirm that all book identifiers are ISBNs:
+
+```bash
+hxselect -s '\n' book identifier type < /opt/oracle/xml/Database_20240309.xml | \
+  sort | \
+  uniq --count
+```
+
+The result is:
+
+```text
+     25 <type>ISBN</type>
+```
+
 ### Logical Database Model of Google Books Bookshelf
 
 From this distribution of extracted tags, I infer that the logical model for this Google Books bookshelf is:
@@ -191,7 +215,7 @@ GRANT CREATE TABLE TO "DB_BOOKS" ;
 I created a directory for use by SQL\*Loader to hold the source file and SQL\*Loader logs.
 
 ```bash
-mkdir -p /opt/oracle/xml
+mkdir --parents /opt/oracle/xml
 ```
 
 I used the following SQL to register this directory to the XE database, and to give the user, `BOOKS`, the necessary privileges to use this directory with SQL\*Loader.
@@ -207,7 +231,7 @@ The `WRITE` privilege on the directory is needed because the log files for SQL\*
 
 The downloaded bookself was copied to the `/opt/oracle/xml` directory.
 
-I used the following SQL as the `BOOKS` database user to create an external table, called `DATABASE_BOOKSHELF_EXT`, that loads the XML from the file `/opt/oracle/xml/Database_20240309.xml` starting at the `<books>` tag:
+I used the following SQL as the `DB_BOOKS` database user to create an external table, called `DATABASE_BOOKSHELF_EXT`, that loads the XML from the file `/opt/oracle/xml/Database_20240309.xml` starting at the `<books>` tag:
 
 ```sql
 CREATE TABLE "DB_BOOKS"."DATABASE_BOOKSHELF_EXT" 
@@ -249,13 +273,13 @@ FROM
     DATABASE_BOOKSHELF_EXT e;
 ```
 
-__Note__: I had to cast the CLOB column, `OBJECT_VALUE`, to `XMLTYPE` in order to use XML functions.
+__Note__: I had to cast the CLOB column, `OBJECT_VALUE`, to [`XMLTYPE`](ttps://docs.oracle.com/en/database/oracle/oracle-database/21/arpls/XMLTYPE.html#GUID-2B092C51-6946-43A8-831F-887DABF9EA41) in order to use the XML function, [`GETROOTELEMENT`](https://docs.oracle.com/en/database/oracle/oracle-database/21/arpls/XMLTYPE.html#GUID-0F048705-E2FD-4C55-9D55-064D8A14A013).
 
 The result is:
 
 ```text
 XMLTYPE(E.OBJECT_VALUE).GETROOTELEMENT()
-
+----------------------------------------
 books
 ```
 
@@ -297,8 +321,7 @@ When I try:
 SELECT
     l.*
 FROM
-    database_bookshelf_ext e,      EXECUTE IMMEDIATE l_cmd;
-
+    database_bookshelf_ext e,
     XMLTABLE ( '/books/book'
             PASSING xmltype(e.object_value)
         COLUMNS
@@ -349,8 +372,7 @@ ID               LABEL
 45fR_OeonfMC     Oracle
 45fR_OeonfMC     Database
 suhSAAAAMAAJ     Database
-suhSAAAAMAAJ     Security      EXECUTE IMMEDIATE l_cmd;
-
+suhSAAAAMAAJ     Security
 OhNBJ8_wMLwC     Oracle
 OhNBJ8_wMLwC     Database
 OhNBJ8_wMLwC     Security
@@ -391,13 +413,13 @@ ORA-00604: error occurred at recursive SQL level 1
 ORA-19176: FORX0003: regular expression matches zero-length string
 ```
 
-The problem is caused by books with a single contributor. That is, there is no comma for the following contributor elements:
+The problem is caused by books with a single contributor. That is, there is no comma for contributor elements as shown by the following command:
 
 ```bash
-grep -E '<contributor>[^,]+</contributor>' /opt/oracle/xml/Database_20240309.xml
+grep --extended-regexp '<contributor>[^,]+</contributor>' /opt/oracle/xml/Database_20240309.xml
 ```
 
-with the result:
+The contributor elements with only one (1) person are:
 
 ```text
       <contributor>Jonathan Lewis</contributor>
@@ -428,8 +450,7 @@ My XQUERY knowledge is too limited to get around this issue. All of the examples
 1. Extract the text of the contributor element into a SQL view
 1. Use SQL to extract the individual contributors.
 
-According to [Chris Saxon](https://blogs.oracle.com/authors/chris-saxon) in his post, [How to split comma separated value strings into rows in Oracle Database](https://blogs.oracle.com/sql/post/split-comma-separated-values-into-rows-in-oracle-database), the secret is to use `regexp_substr` looping      EXECUTE IMMEDIATE l_cmd;
- through a `CONNECT BY`. However, this solution only works for a single row table.
+According to [Chris Saxon](https://blogs.oracle.com/authors/chris-saxon) in his post, [How to split comma separated value strings into rows in Oracle Database](https://blogs.oracle.com/sql/post/split-comma-separated-values-into-rows-in-oracle-database), the secret is to use `regexp_substr` looping through a `CONNECT BY`. However, this solution only works for a single row table.
 
 Based on the example from [13.5.3 Pipelined Table Functions as Transformation Functions](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/plsql-optimization-and-tuning.html#GUID-6C5DE334-7A63-41A3-BB4C-7B32CBF5607E)
 
@@ -456,7 +477,7 @@ END contributor_pkg;
 /
 ```
 
-The actual implementation uses Chris Saxon's idea but within a PL/SQL FOR loop:
+The actual implementation that uses Chris Saxon's idea but within a PL/SQL FOR loop:
 
 ```sql
 CREATE OR REPLACE PACKAGE BODY contributor_pkg IS
@@ -491,7 +512,11 @@ END contributor_pkg;
 /
 ```
 
-This worked as verified by:
+This worked as was verified by the following SQL. This SQL has three (3) steps:
+
+1. Create a data source using the [CURSOR expression](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CURSOR-Expressions.html#GUID-B28362BE-8831-4687-89CF-9F77DB3698D2) on the innermost SQL statement that extracts `ID` and `CONTRIBUTOR` elements from each `BOOK` element of the uploaded XML document.
+1. Transforms this data source using the `contributor_pkg.get_contributor` function by splitting individual contributors from the comma-separated list in the `CONTRIBUTOR` element.
+1. Converts the output from the transformation function back into an SQL table using the [TABLE](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SELECT.html#GUID-CFA006CA-6FF1-4972-821E-6996142A51C6__I2065746) collection expression.
 
 ```sql
 SELECT
@@ -561,18 +586,257 @@ EmvWP1vgTsYC  Jonathan Stern
 TmPoYfpeJAUC  Thomas Kyte
 ```
 
+## Create Materialised Views
+
+To complete the transformation of the uploaded extract from the Google Books bookshelf, I want to create three (3) materialised views:
+
+1. `BOOKS`
+1. `BOOK_LABELS`
+1. `BOOK_CONTRIBUTORS`
+
+### Create BOOKS Materialised View
+
+I used the following SQL to create a materialised view, called `BOOKS`, with four (4) columns:
+
+1. `ID` for that assigned by the Google Books to uniquely identify an entry
+1. `TITLE` for the book title
+1. `URL` for the Google Books page about the book
+1. `ISBN` of the book
+
+```sql
+CREATE MATERIALIZED VIEW books AS
+  SELECT
+      b.ID,
+      b.title,
+      b.url,
+      b.isbn
+  FROM
+    database_bookshelf_ext e,
+    XMLTABLE ( '/books/book'
+            PASSING xmltype(e.object_value)
+        COLUMNS
+            "ID" VARCHAR2(16) PATH 'id',
+            url VARCHAR2(512) PATH 'url',
+            title VARCHAR2(1024) PATH 'title',
+            contributer VARCHAR2(1024) PATH 'contributor',
+            isbn VARCHAR2(16) PATH 'identifier/value'
+    )                      b;
+```
+
+I ran the following SQL to find books without an ISBN:
+
+```sql
+SELECT title FROM books WHERE isbn IS NULL;
+```
+
+There are five (5) books that do not have an ISBN:
+
+```text
+TITLE
+--------------------------------------------------------------------------------
+Practical Issues in Database Management: A Reference for the Thinking Practitioner
+Databases, Types and the Relational Model: The Third Manifesto
+Foundation for Object/relational Databases: The Third Manifesto : a Detailed Study of the Impact of Objects and Type Theory on the Relational Model of Data Including a Comprehensive Proposal for Type Inheritance
+The Database Hacker's Handbook: Defending Database Servers
+```
+
+This is strange as the book, _Practical Issues in Database Management: A Reference for the Thinking Practitioner_, has the following ISBNs:
+
+* 9780201485554
+* 0201485559
+
+Just another data quality issue from Google Books!
+
+### Create BOOK_LABELS Materialised View
+
+I used the following SQL to create the materialised view, `BOOK_LABELS`, with the columns:
+
+1. `ID` for that assigned by the Google Books to uniquely identify an entry
+1. `LABEL` describing a book
+
+```sql
+CREATE MATERIALIZED VIEW book_labels AS
+  SELECT
+      l.ID,
+      l.label
+  FROM
+    database_bookshelf_ext e,
+  XMLTABLE (
+    'for $i in /books/book/labels/label
+      return <row>
+        {
+          $i/../../id,
+          $i
+        }
+      </row>'
+    PASSING xmltype(e.object_value)
+    COLUMNS
+      "ID" VARCHAR2(16) PATH 'id',
+      label VARCHAR2(32) PATH 'label'
+    ) l;
+```
+
+I used the following SQL to validate the materialised view, `BOOK_LABELS`, by getting the frequency distribution for each label:
+
+```sql
+SELECT
+    label,
+    count(*) AS freq
+  FROM
+    book_labels
+  GROUP BY
+    label
+  ORDER BY
+    label;
+```
+
+There are nine (9) different labels with the following frequencies (`FREQ`):
+
+```text
+LABEL                            FREQ
+-------------------------------- ----------
+Database                                 15
+Exam Guide                                1
+Linux                                     2
+Logic                                     1
+Oracle                                    9
+Relational Theory                         3
+SQL                                       2
+SQL Server                                2
+Security                                  3
+
+9 rows selected.
+```
+
+### Create BOOK_CONTRIBUTORS Materialised View
+
+I used the following SQL to create the materialised view, `BOOK_LABELS`, with the columns:
+
+1. `ID` for that assigned by the Google Books to uniquely identify an entry
+1. `CONTRIBUTOR` for each author of a book
+
+```sql
+CREATE MATERIALIZED VIEW book_contributors AS
+  SELECT
+      "ID",
+      contributor
+  FROM
+    TABLE (
+      contributor_pkg.get_contributor(
+        CURSOR(
+          SELECT
+              c.*
+            FROM
+              database_bookshelf_ext e,
+              XMLTABLE(
+                '/books/book'
+                PASSING xmltype(e.object_value)
+                COLUMNS
+                  "ID" VARCHAR2(32) PATH 'id',
+                  contributors VARCHAR2(1024) PATH 'contributor'
+              ) c
+        )
+      )
+    );
+```
+
+I verified the materialised view by running the following SQL:
+
+```sql
+COLUMN contributor FOR A30
+SELECT "ID", contributor FROM book_contributors
+```
+
+The first few rows returned are:
+
+```text
+ID                 CONTRIBUTOR
+------------------ --------------
+G9AJA91PL54C       Jonathan Lewis
+45fR_OeonfMC       Thomas Kyte
+1Aqw6mrxz5AC       Kerry Osborne
+1Aqw6mrxz5AC       Randy Johnson
+1Aqw6mrxz5AC       Tanel P?der
+lA3QygAACAAJ       Eric Redmond
+lA3QygAACAAJ       Jim R. Wilson
+-0QPlh0stXAC       Charles Tupper
+t9ZQAAAAMAAJ       Fabian Pascal
+2dsUS-64JmIC       S.M. Deen
+g5lLCV2mCnwC       John G. Hughes
+```
+
+## Logical Database Model of DB_BOOKS Schema
+
+With the completion of materialised views, I composed a new logical database model for the `DB_BOOKS` schema:
+
+![Logical database model for the DB_BOOKS schema](DB_BOOKS_Logical.png)
+
+There are three (3) entities:
+
+1. `BOOKS` with attributes:
+   * `ID` is primary key
+   * `TITLE` is mandatory
+   * `URL` is mandatory
+1. `BOOKS LABELS` with attributes:
+   * `ID` is mandatory and refers to `BOOKS.ID`
+   * `LABEL` is mandatory
+   * `ID` and `LABEL` form the primary key
+1. `BOOK CONTRIBUTORS`
+   * `ID` is mandatory and refers to `BOOKS.ID`
+   * `CONTRIBUTOR` is mandatory
+   * `ID` and `CONTRIBUTOR` form the primary key
+
 ## References
 
 ### Oracle Manuals
 
-* [Oracle® Database PL/SQL Language Reference 21c](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/#Oracle%C2%AE-Database)
+* [Database PL/SQL Language Reference 21c](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/#Oracle%C2%AE-Database)
   * [13 PL/SQL Optimization and Tuning](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/plsql-optimization-and-tuning.html#GUID-12C08950-12A4-45F4-92F1-49B19417BCD5)
     * [13.5 Chaining Pipelined Table Functions for Multiple Transformations](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/plsql-optimization-and-tuning.html#GUID-ED557894-EC08-47E0-A629-0E4AEDDBB77B)
       * [13.5.3 Pipelined Table Functions as Transformation Functions](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/plsql-optimization-and-tuning.html#GUID-6C5DE334-7A63-41A3-BB4C-7B32CBF5607E)
+* [PL/SQL Packages and Types Reference 21c](https://docs.oracle.com/en/database/oracle/oracle-database/21/arpls/#Oracle%C2%AE-Database)
+  * [298 XMLTYPE](https://docs.oracle.com/en/database/oracle/oracle-database/21/arpls/XMLTYPE.html#GUID-2B092C51-6946-43A8-831F-887DABF9EA41)
+    * [GETROOTELEMENT](https://docs.oracle.com/en/database/oracle/oracle-database/21/arpls/XMLTYPE.html#GUID-0F048705-E2FD-4C55-9D55-064D8A14A013)
+* [SQL Language Reference 21c](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/index.html)
+  * [5 Expressions](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/Expressions.html#GUID-E7A5363C-AEE9-4809-99C1-1A9C6E3AE017)
+    * [CURSOR Expressions](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CURSOR-Expressions.html#GUID-B28362BE-8831-4687-89CF-9F77DB3698D2)
+  * [7 Functions](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/Functions.html#GUID-D079EFD3-C683-441F-977E-2C9503089982)
+    * [XML Functions](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/Single-Row-Functions.html#GUID-C64CC0DE-0D7C-42C8-B078-92A2984AD953)
+      * [XMLTABLE](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/XMLTABLE.html#GUID-C4A32C58-33E5-4CF1-A1FE-039550D3ECFA)
+  * [12 SQL Statements: ALTER SYNONYM to COMMENT](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SQL-Statements-ALTER-SYNONYM-to-COMMENT.html#GUID-7B9A6386-C065-4D0D-957E-9859DD917A6C)
+    * [https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/ALTER-USER.html#GUID-9FCD038D-8193-4241-85CD-2F4723B27D44]
+  * [13 SQL Statements: COMMIT to CREATE JAVA](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SQL-Statements-COMMIT-to-CREATE-JAVA.html#GUID-A087EE75-DE65-4AA6-A479-280413DB74C8)
+    * [CREATE DIRECTORY](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CREATE-DIRECTORY.html#GUID-8E9C569A-1B06-42C4-9586-0EF83437001A)
+  * [14 SQL Statements: CREATE LIBRARY to CREATE SCHEMA](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SQL-Statements-CREATE-LIBRARY-to-CREATE-SCHEMA.html#GUID-B0517B99-DDA2-4F47-8866-46AD944FABF8)
+    * [CREATE MATERIALIZED VIEW](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CREATE-MATERIALIZED-VIEW.html#GUID-EE262CA4-01E5-4618-B659-6165D993CA1B)
+    * [CREATE PACKAGE](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CREATE-PACKAGE.html#GUID-40636655-899F-47D0-95CA-D58A71C94A56)
+    * [CREATE PACKAGE BODY](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CREATE-PACKAGE-BODY.html#GUID-E571E5A3-1C4B-4246-BF26-0E4348BEB6D6)
+  * [15 SQL Statements: CREATE SEQUENCE to DROP CLUSTER](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SQL-Statements-CREATE-SEQUENCE-to-DROP-CLUSTER.html#GUID-01CD18EA-DF10-4B99-B64A-69BB959EEE59)
+    * [CREATE TABLE](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CREATE-TABLE.html#GUID-F9CE0CC3-13AE-4744-A43C-EAC7A71AAAB6)
+    * [CREATE USER](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CREATE-USER.html#GUID-F0246961-558F-480B-AC0F-14B50134621C)
+* [18 SQL Statements: DROP TABLE to LOCK TABLE](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SQL-Statements-DROP-TABLE-to-LOCK-TABLE.html#GUID-4DF57957-21B8-4033-A87B-1F37F27FD572)
+  * [GRANT](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/GRANT.html#GUID-20B4E2C0-A7F8-4BC8-A5E8-BE61BDC41AC3)
+* [19 SQL Statements: MERGE to UPDATE](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SQL-Statements-MERGE-to-UPDATE.html#GUID-07BBB875-6272-441A-893F-35E2F9CA58ED)
+  * [SELECT](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SELECT.html#GUID-CFA006CA-6FF1-4972-821E-6996142A51C6)
+    * [table_collection_expression](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SELECT.html#GUID-CFA006CA-6FF1-4972-821E-6996142A51C6__I2065746)
 
 ### Oracle Support
 
 * [ORA-19279 XQuery dynamic type mismatch expected singleton sequence - got multi-item sequence (Doc ID 1505158.1)](https://support.oracle.com/epmos/faces/DocContentDisplay?id=1505158.1)
+
+### Linux Commands
+
+* [Linux man pages online](https://man7.org/linux/man-pages/index.html)
+  * [awk](https://man7.org/linux/man-pages/man1/awk.1p.html)
+  * [grep](https://man7.org/linux/man-pages/man1/grep.1.html)
+  * [mkdir](https://man7.org/linux/man-pages/man1/mkdir.1.html)
+  * [sed](https://man7.org/linux/man-pages/man1/sed.1.html)
+  * [sort](https://man7.org/linux/man-pages/man1/sort.1.html)
+  * [uniq](https://man7.org/linux/man-pages/man1/uniq.1.html)
+  * [wc](https://man7.org/linux/man-pages/man1/wc.1.html)
+* [Browse W3C's Open Source Software](https://www.w3.org/Status.html)
+  * [HTML-XML-utils](https://www.w3.org/Tools/HTML-XML-utils/README)
+    * [hxselect](https://www.w3.org/Tools/HTML-XML-utils/man1/hxselect.html)
 
 ### Wikipedia
 
@@ -581,5 +845,7 @@ TmPoYfpeJAUC  Thomas Kyte
 ### Other Web Pages
 
 * [Google Books](https://books.google.com)
+  * [About Google Books](https://books.google.com/googlebooks/about/)
+  * [My Library](https://books.google.com.au/books)
 * [How to split comma separated value strings into rows in Oracle Database](https://blogs.oracle.com/sql/post/split-comma-separated-values-into-rows-in-oracle-database)
 * [Splitting Strings using XMLTable and FLWOR expressions](https://riptutorial.com/oracle/example/13696/splitting-strings-using-xmltable-and-flwor-expressions)
