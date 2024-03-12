@@ -11,4 +11,4 @@ This Wiki is for the published reports from various demonstrations that I have c
   * [Preliminary Analysis of the Effect of ORM Plans on Throughput](https://github.com/dfhawthorne/demos/wiki/Preliminary-Analysis-of-the-Effect-of-ORM-Plans-on-Throughput)
   * [Analysis of XEN and VirtualBox Tests](https://github.com/dfhawthorne/demos/wiki/Analysis-of-XEN-and-VirtualBox-Tests)
   * [Quick Analysis of ORM Plans Comparison for VM CPU Pool of Six Cores](https://github.com/dfhawthorne/demos/wiki/Quick-Analysis-of-ORM-Plans-Comparison-for-VM-CPU-Pool-of-Six-Cores)
-* [Demonstration of Loading Database Bookshelf into XE Database](https://github.com/dfhawthorne/demos/wiki/database_bookshelf_xml)
+* [Demonstration of Loading Database Bookshelf into XE Database](https://github.com/dfhawthorne/demos/wiki/Using-XML-in-Oracle-DB-for-Google-Books)
