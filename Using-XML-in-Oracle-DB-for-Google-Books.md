@@ -1,6 +1,6 @@
 ## Summary
 
-I demonstrate how to upload and extract information from a Google Books bookshelf XML download.
+I demonstrate how to upload and extract information from an XML document that was exported from a Google Books bookshelf. Some data qaulity issues were detected with this bookshelf export. The final data model is a minor change from the model provided by Google Books: individual contributors are split out into a separate table; and the ISBN is used to identify books (where available).
 
 ## Table of Contents
 
@@ -101,10 +101,15 @@ I examine the XML document to determine its overall size and structure. I devise
 
 ### Size of XML Document
 
-The size of this file is determined as follows:
+The size of this file is determined using the following command (an alternative is to use the `ls -l` command):
 
 ```bash
-[oracle@xe xml]$ wc --bytes Database_20240309.xml
+wc --bytes Database_20240309.xml
+```
+
+The result is, with the size of the file in bytes as the first argument:
+
+```text
 11895 Database_20240309.xml
 ```
 
@@ -162,7 +167,7 @@ There are 29 books currently in this bookshelf. I used this frequency and the fr
 
 #### Book Identifier
 
-I used the following commands to confirm that all book identifiers are ISBNs:
+I used the following commands to confirm that all book identifiers are ISBNs. The use of the `[hxselect](https://www.w3.org/Tools/HTML-XML-utils/man1/hxselect.html)` command allows me to query the path `book//identifier//type` and return each occurrence on a separate line through the `-s '\n'` parameter:
 
 ```bash
 hxselect -s '\n' book identifier type < /opt/oracle/xml/Database_20240309.xml | \
@@ -175,6 +180,8 @@ The result is:
 ```text
      25 <type>ISBN</type>
 ```
+
+This means that are four (4) books that do not have an ISBN. This highlights another data quality issue as every book should have an ISBN.
 
 ### Logical Database Model of Google Books Bookshelf
 
@@ -240,21 +247,20 @@ CREATE TABLE "DB_BOOKS"."DATABASE_BOOKSHELF_EXT"
       DEFAULT DIRECTORY "XML_DIR"
       ACCESS PARAMETERS
       ( records
-    xmltag ("books")
-    FIELDS NOTRIM MISSING FIELD VALUES ARE NULL (
-      object_value char(1000000)
-    )
-  )
+        xmltag ("books")
+        FIELDS NOTRIM MISSING FIELD VALUES ARE NULL (
+          object_value char(1000000)
+        )
+      )
       LOCATION
-       ( 'Database_20240309.xml'
-       )
+       ( 'Database_20240309.xml' )
     )
    REJECT LIMIT UNLIMITED ;
 ```
 
 The directory, `XML_DIR`, points to `/opt/oracle/xml`, as described above in [Create Directory](#create-directory).
 
-I am extracting the XML document starting at the `<books>` tag instead of the real root element, `<library>`, as I am only instead in the books, rather than the whole bookshelf.
+I am extracting the XML document starting at the `<books>` tag instead of the real root element, `<library>`, as I am only instead in the books, rather than the whole bookshelf. This is done through the use of the `[XMLTAG](https://docs.oracle.com/en/database/oracle/oracle-database/21/sutil/oracle_loader-access-driver.html#GUID-04134666-4940-484E-BD7C-0E5BAF057DB9)` parameter.
 
 The specified size of 1,000,000 characters for the `OBJECT_VALUE` column is more than enough to load the XML document. ([Size of XML Documents](#size-of-xml-document) says that the size is under 13,000 characters.)
 
@@ -362,6 +368,8 @@ FROM
     )                      l;
 ```
 
+This SQL takes each row from the external table (`DATABASE_BOOKSHELF_EXT`) and converts the CLOB in the `OBJECT_VALUE` into XML using the `XMLTABLE` function. For each occurrence on the `LABEL` tag that is found by the XPATH `/books/book/labels/label`, I get the contents of the `LABEL` tag (which is pointed to by the `$i` loop variable), then I go up two (2) levels (to XPATH `/books/book`) and get the contents of the `ID` tag. These two (2) values are combined into a row for the `XMLTABLE` function.
+
 The first few rows returned are:
 
 ```text
@@ -452,7 +460,13 @@ According to [Chris Saxon](https://blogs.oracle.com/authors/chris-saxon) in his 
 
 Based on the example from [13.5.3 Pipelined Table Functions as Transformation Functions](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/plsql-optimization-and-tuning.html#GUID-6C5DE334-7A63-41A3-BB4C-7B32CBF5607E)
 
-First, I create the package definition:
+First, I create the package definition. A package helps to hide the three (3) types used as these are used only within the package:
+
+1. `CONTRIBUTOR_LIST_TYPE` for the input row.
+1. `CONTRIBUTOR_TYPE` for the output row.
+1. `CONTRIBUTOR_TAB` for the return value of the function. That is, it has to be a table of the output row type.
+
+I use a weak cursor, `SYS_REFCURSOR`. (See [14.18 Cursor Variable Declaration](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/cursor-variable-declaration.html#GUID-CE884B31-07F0-46AA-8067-EBAF73821F3D) for more details.) With a weak cursor, there is no checking that of columns by the RDBMS engine. Since I have complete control in this schema, I am willing to accept the risk of suppressing type checking for cursors.
 
 ```sql
 CREATE OR REPLACE PACKAGE contributor_pkg AUTHID current_user IS
@@ -509,6 +523,12 @@ CREATE OR REPLACE PACKAGE BODY contributor_pkg IS
 END contributor_pkg;
 /
 ```
+
+__NOTE__: The `LTRIM` function is needed to remove spaces after commas.
+
+For each `CONTRIBUTOR` tag encountered, I use the `REGEXP_SUBSTR` to extract the nth occurrence of the required regular expression (which is a string of at least one (1) character that is not a comma, i.e. `'[^,]+'`). The `REGEXP_COUNT` gives the number of such substrings, and is used to drive the `FOR` loop.
+
+For each substring that I find, I create a row and pass that to the calling procedure or SQL statement using the `PIPE ROW` statement.
 
 This worked as was verified by the following SQL. This SQL has three (3) steps:
 
@@ -794,6 +814,9 @@ There are three (3) entities:
   * [13 PL/SQL Optimization and Tuning](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/plsql-optimization-and-tuning.html#GUID-12C08950-12A4-45F4-92F1-49B19417BCD5)
     * [13.5 Chaining Pipelined Table Functions for Multiple Transformations](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/plsql-optimization-and-tuning.html#GUID-ED557894-EC08-47E0-A629-0E4AEDDBB77B)
       * [13.5.3 Pipelined Table Functions as Transformation Functions](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/plsql-optimization-and-tuning.html#GUID-6C5DE334-7A63-41A3-BB4C-7B32CBF5607E)
+  * [14 PL/SQL Language Elements](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/plsql-language-elements.html#GUID-285DFAEE-1A34-4248-BA4B-2591476A0C3C)
+    * [14.18 Cursor Variable Declaration](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/cursor-variable-declaration.html#GUID-CE884B31-07F0-46AA-8067-EBAF73821F3D)
+    * [14.49 PIPE ROW Statement](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/PIPE-ROW-statement.html#GUID-AD2713A9-062A-42DD-B49E-804C6120378B)
 * [PL/SQL Packages and Types Reference 21c](https://docs.oracle.com/en/database/oracle/oracle-database/21/arpls/#Oracle%C2%AE-Database)
   * [298 XMLTYPE](https://docs.oracle.com/en/database/oracle/oracle-database/21/arpls/XMLTYPE.html#GUID-2B092C51-6946-43A8-831F-887DABF9EA41)
     * [GETROOTELEMENT](https://docs.oracle.com/en/database/oracle/oracle-database/21/arpls/XMLTYPE.html#GUID-0F048705-E2FD-4C55-9D55-064D8A14A013)
@@ -801,10 +824,11 @@ There are three (3) entities:
   * [5 Expressions](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/Expressions.html#GUID-E7A5363C-AEE9-4809-99C1-1A9C6E3AE017)
     * [CURSOR Expressions](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CURSOR-Expressions.html#GUID-B28362BE-8831-4687-89CF-9F77DB3698D2)
   * [7 Functions](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/Functions.html#GUID-D079EFD3-C683-441F-977E-2C9503089982)
+    * [LTRIM](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/LTRIM.html#GUID-81B3D53C-0BBC-4485-B057-C8012CD6E40F)
     * [XML Functions](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/Single-Row-Functions.html#GUID-C64CC0DE-0D7C-42C8-B078-92A2984AD953)
       * [XMLTABLE](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/XMLTABLE.html#GUID-C4A32C58-33E5-4CF1-A1FE-039550D3ECFA)
   * [12 SQL Statements: ALTER SYNONYM to COMMENT](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SQL-Statements-ALTER-SYNONYM-to-COMMENT.html#GUID-7B9A6386-C065-4D0D-957E-9859DD917A6C)
-    * [https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/ALTER-USER.html#GUID-9FCD038D-8193-4241-85CD-2F4723B27D44]
+    * [ALTER USER](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/ALTER-USER.html#GUID-9FCD038D-8193-4241-85CD-2F4723B27D44)
   * [13 SQL Statements: COMMIT to CREATE JAVA](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SQL-Statements-COMMIT-to-CREATE-JAVA.html#GUID-A087EE75-DE65-4AA6-A479-280413DB74C8)
     * [CREATE DIRECTORY](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CREATE-DIRECTORY.html#GUID-8E9C569A-1B06-42C4-9586-0EF83437001A)
   * [14 SQL Statements: CREATE LIBRARY to CREATE SCHEMA](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SQL-Statements-CREATE-LIBRARY-to-CREATE-SCHEMA.html#GUID-B0517B99-DDA2-4F47-8866-46AD944FABF8)
@@ -819,6 +843,11 @@ There are three (3) entities:
 * [19 SQL Statements: MERGE to UPDATE](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SQL-Statements-MERGE-to-UPDATE.html#GUID-07BBB875-6272-441A-893F-35E2F9CA58ED)
   * [SELECT](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SELECT.html#GUID-CFA006CA-6FF1-4972-821E-6996142A51C6)
     * [table_collection_expression](https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/SELECT.html#GUID-CFA006CA-6FF1-4972-821E-6996142A51C6__I2065746)
+* [Utilities 21c](https://docs.oracle.com/en/database/oracle/oracle-database/21/sutil/index.html#Oracle%C2%AE-Database)
+  * [Part III External Tables](https://docs.oracle.com/en/database/oracle/oracle-database/21/sutil/oracle-external-tables.html#GUID-038ED956-A6EE-4C6D-B7C9-0D406B8088B6)
+    * [15 The ORACLE_LOADER Access Driver](https://docs.oracle.com/en/database/oracle/oracle-database/21/sutil/oracle_loader-access-driver.html#GUID-EA56D498-E8BB-4E02-8ABF-12E7083ED9D5)
+      * [15.3 record_format_info Clause](https://docs.oracle.com/en/database/oracle/oracle-database/21/sutil/oracle_loader-access-driver.html#GUID-A077C3A6-B1AE-4D8B-98E6-E1C1AE34B63F)
+        * [15.3.5 XMLTAG](https://docs.oracle.com/en/database/oracle/oracle-database/21/sutil/oracle_loader-access-driver.html#GUID-04134666-4940-484E-BD7C-0E5BAF057DB9)
 
 ### Oracle Support
 
