@@ -19,16 +19,16 @@ I demonstrate how to upload and extract information from a Google Books bookshel
   * [Extract Labels](#extract-labels)
   * [Extract Contributors](#extract-contributors)
 * [Logical Database Model of DB_BOOKS Schema](#logical-database-model-of-db_books-schema)
+* [Create Materialised Views](#create-materialised-views)
+  * [Create BOOKS Materialised View](#create-books-materialised-view)
+  * [Create BOOK_LABELS Materialised View](#create-book_labels-materialised-view)
+  * [Create BOOK_CONTRIBUTORS Materialised View](#create-book_contributors-materialised-view)
 * [References](#references)
   * [Oracle Manuals](#oracle-manuals)
   * [Oracle Support](#oracle-support)
   * [Linux Commands](#linux-commands)]
   * [Wikipedia](#wikipedia)
   * [Other Web Pages](#other-web-pages)
-* [Create Materialised Views](#create-materialised-views)
-  * [Create BOOKS Materialised View](#create-books-materialised-view)
-  * [Create BOOK_LABELS Materialised View](#create-book_labels-materialised-view)
-  * [Create BOOK_CONTRIBUTORS Materialised View](#create-book_contributors-materialised-view)
 
 ## About Google Books
 
@@ -591,6 +591,8 @@ To complete the transformation of the uploaded extract from the Google Books boo
 1. `BOOKS`
 1. `BOOK_LABELS`
 1. `BOOK_CONTRIBUTORS`
+
+Another advantage of using materialised views is that SQL\*Loader is invoked every time the external table is accessed. This makes sense as the Oracle RDBMS engine has no control over external files, and has to assume that the contents of the file can be changed since the last access, thereby invalidating any possible caching. With materialised views, I can have a consistent snapshot of the loaded data.
 
 ### Create BOOKS Materialised View
 
