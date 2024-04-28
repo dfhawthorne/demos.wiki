@@ -268,7 +268,7 @@ boxplot(
 
 **Note:** The data plotted is skewed upwards because all zero measurements were removed from the source data.
 
-**Note:** Because of the values chosen for the X-axis, there is, in effect, a logarithmic scale on the X-axis as well. This might indicate that there is a power law relationship between *Sys_Time* and *Blocks_Written*. That is, $\text{Sys_Time} = A * \text{Blocks_Written} ^ B$. But the width of the box plots could hide other factors.
+**Note:** Because of the values chosen for the X-axis, there is, in effect, a logarithmic scale on the X-axis as well. This might indicate that there is a power law relationship between *Sys_Time* and *Blocks_Written*. That is, $\text{SysTime} = A * \text{BlocksWritten} ^ B$. But the width of the box plots could hide other factors.
 
 ## Problems with Test Program
 
